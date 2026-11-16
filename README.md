@@ -1,6 +1,6 @@
 # NetOps with Kong AI Gateway and Cisco MCP servers
 
-[![Kong AI Gateway](https://img.shields.io/badge/Kong_AI_Gateway-2.0.3-003459?style=flat&logo=kong&logoColor=white)](https://konghq.com/products/kong-ai-gateway)
+[![Kong AI Gateway](https://img.shields.io/badge/Kong_AI_Gateway-2.3.1-003459?style=flat&logo=kong&logoColor=white)](https://konghq.com/products/kong-ai-gateway)
 [![Kong Konnect](https://img.shields.io/badge/Kong_Konnect-cloud-003459?style=flat&logo=kong&logoColor=white)](https://cloud.konghq.com)
 [![Keycloak](https://img.shields.io/badge/Keycloak-26.4.5-4D4D4D?style=flat&logo=keycloak&logoColor=white)](https://www.keycloak.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org)
@@ -10,8 +10,7 @@
 [![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=flat&logo=claude&logoColor=white)](https://claude.com/claude-code)
 [![OpenID Connect](https://img.shields.io/badge/OpenID_Connect-F78C40?style=flat&logo=openid&logoColor=white)](https://openid.net/connect/)
 [![Vector](https://img.shields.io/badge/Vector-0.49.0-6E46DC?style=flat&logo=datadog&logoColor=white)](https://vector.dev)
-[![Grafana Loki](https://img.shields.io/badge/Grafana_Loki-3.5.3-F46800?style=flat&logo=grafana&logoColor=white)](https://grafana.com/oss/loki/)
-[![Grafana](https://img.shields.io/badge/Grafana-12.1.1-F46800?style=flat&logo=grafana&logoColor=white)](https://grafana.com/oss/grafana/)
+[![Splunk Cloud](https://img.shields.io/badge/Splunk_Cloud-HEC-000000?style=flat&logo=splunk&logoColor=white)](https://www.splunk.com/en_us/products/splunk-cloud-platform.html)
 [![Bash](https://img.shields.io/badge/Bash-4EAA25?style=flat&logo=gnubash&logoColor=white)](https://www.gnu.org/software/bash/)
 
 A proof of concept for running AI-driven network operations safely: Kong AI
@@ -67,7 +66,7 @@ flowchart LR
     end
 
     net["🌐 <b>Network</b><br/>devices and platforms"]
-    obs["📊 <b>Observability</b><br/>Vector · Loki · Grafana"]
+    obs["📊 <b>Observability</b><br/>Vector · Splunk Cloud"]
 
     clients -. "① log in" .-> idp
     clients -- "② MCP request + token" --> dp
@@ -79,8 +78,10 @@ flowchart LR
 
 Every MCP request goes through the same four steps:
 
-1. **Log in.** The user signs in to the identity provider and gets a token
-   that names them and carries their role.
+1. **Log in.** The gateway tells the AI client where to log in, and the
+   client opens the identity provider's login page in the user's browser.
+   The user signs in there, and the client gets a token that names them and
+   carries their groups.
 2. **Authenticate.** The gateway's data plane checks the token on every
    request. No valid token, no access.
 3. **Authorize per tool.** The gateway maps the role to a set of allowed
@@ -95,7 +96,7 @@ Every MCP request goes through the same four steps:
 | Gateway control plane | Holds the configuration: MCP servers, login settings, roles, tool rules, log policies | Kong Konnect (cloud) |
 | Gateway data plane | The only way in: enforces that configuration on every request | Kong AI Gateway container |
 | MCP servers | Expose the actual tools; unchanged | pyATS MCP server |
-| Observability | Collects, stores and shows the gateway's logs | Vector → Loki → Grafana |
+| Observability | Collects, stores and shows the gateway's logs | Vector → Splunk Cloud |
 
 The control plane and data plane are split: you configure in Konnect (UI or
 API), and the data plane runs next to the MCP servers and receives that
@@ -116,14 +117,17 @@ A NetOps team has two kinds of people: **viewers**, who troubleshoot, and
 **admins**, who may also change things. The gateway gives each role only
 its tools:
 
-| Role (`mcp_role` claim) | Keycloak user        | Tools                                                                                                                              |
-|-------------------------|----------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| Keycloak group (`groups` claim) | Keycloak user | Tools                                                                                                                              |
+|---------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `netops-viewer`         | `netops-viewer-user` | `pyats_list_devices`, `pyats_run_show_command`, `pyats_show_running_config`, `pyats_show_logging`, `pyats_ping_from_network_device` |
 | `netops-admin`          | `netops-admin-user`  | all of the above, plus `pyats_configure_device`, `pyats_run_linux_command`, `pyats_run_dynamic_test`, `pyats_load_external_inventory` |
 
-Both users' password is `kong`. No token gets a 401; a valid token without a
-known `mcp_role` gets a 403. As a viewer, Claude Code doesn't even see the
-config tools, so asking it to change the network simply isn't possible.
+Both users' password is `kong`. You sign in the way you would with any
+corporate tool: Claude Code opens the Keycloak login page in your browser,
+and whoever logs in there is who Claude Code acts as. No token gets a 401
+that tells Claude Code where to log in; a valid token for a user in neither
+group gets a 403. As a viewer, Claude Code doesn't even see the config
+tools, so asking it to change the network simply isn't possible.
 
 ### Deployment
 
@@ -135,7 +139,7 @@ flowchart LR
     end
 
     subgraph konnect["Kong Konnect (cloud)"]
-        cp["AI Gateway control plane<br/>ai-gateway-1<br/>auth strategy · AI Consumers · MCP server ACLs"]
+        cp["AI Gateway control plane<br/>ai-gateway-1<br/>auth strategy · AI Consumer Groups · MCP server ACLs"]
     end
 
     subgraph docker["Docker network: kong-workshop"]
@@ -149,7 +153,7 @@ flowchart LR
 
     cc -- "Bearer JWT" --> dp
     cli -- "Bearer JWT" --> dp
-    cc -. "get token" .-> kc
+    cc -. "browser login (code + PKCE)" .-> kc
     cli -. "get token" .-> kc
     cp -- "config push (mTLS)" --> dp
     dp -- "discovery + JWKS" --> kc
@@ -159,13 +163,13 @@ flowchart LR
 ```
 
 - **Konnect** holds the configuration: the `pyats-tools` MCP server, the
-  `keycloak-kong` auth strategy, the AI Consumers and the access rules. It
-  pushes them to the data plane.
-- **`kong-ai-dp`** is the only way in. It validates every request's token,
-  works out the caller's role and enforces the tool rules before anything
-  reaches pyATS.
-- **Keycloak** issues tokens with an `mcp_role` claim. Users and their roles
-  live only here.
+  `keycloak-kong` auth strategy, the AI Consumer Groups and the access rules.
+  It pushes them to the data plane.
+- **`kong-ai-dp`** is the only way in. It tells clients where to log in,
+  validates every request's token, works out the caller's groups and
+  enforces the tool rules before anything reaches pyATS.
+- **Keycloak** signs users in and issues tokens with a `groups` claim. Users
+  and their group membership live only here.
 - **`pyats-mcp`** isn't published on the host, so it can't be called
   without going through Kong.
 
@@ -176,14 +180,28 @@ flowchart LR
 [keycloak/setup.sh](keycloak/setup.sh) creates:
 
 - the **`kong` realm**, which holds the users;
-- the public **`mcp-client`** client, which MCP clients use to log in;
-- a mapper that copies each user's `mcp_role` attribute into an **`mcp_role`
-  claim** in their access token;
+- the **groups `netops-admin` and `netops-viewer`**;
+- a **`groups` client scope** that puts the user's groups in the access
+  token, e.g. `"groups": ["netops-viewer"]`;
+- the public **`claude-code`** client, which Claude Code signs in with:
+  browser login, Authorization Code with PKCE, redirect to
+  `http://localhost:33418/callback` only;
+- the public **`mcp-client`** client (password grant), used only by the
+  scripted check [keycloak/test-mcp-acl.sh](keycloak/test-mcp-acl.sh);
 - the two users, `netops-viewer-user` and `netops-admin-user`.
 
-Roles live only in Keycloak. To give someone access, create them in the
-`kong` realm with an `mcp_role` attribute of `netops-admin` or
-`netops-viewer`. Nothing changes in Kong.
+Who may do what lives only in Keycloak. To give someone access, add them to
+the `netops-admin` or `netops-viewer` group in the `kong` realm; to take it
+away, remove them. Nothing changes in Kong; the user's next token carries
+the new groups. See
+[Sign in as yourself](docs/run-it-yourself.md#sign-in-as-yourself) and
+[Change what a user may do](docs/run-it-yourself.md#change-what-a-user-may-do)
+for the steps, and
+[Demo: same person, two roles](docs/run-it-yourself.md#demo-same-person-two-roles)
+for a walkthrough. In a company, Keycloak would
+federate to the corporate IdP (the same SSO you log in to Claude with), so
+the person behind Claude Code and the person Kong authorizes are the same
+identity.
 
 #### 2. Authentication and tool rules: Kong AI Gateway
 
@@ -194,36 +212,51 @@ ones below.
 1. **MCP server `pyats-tools`**, created if missing: a passthrough listener
    on `/pyats-tools` forwarding to `http://pyats-mcp:8000/mcp`.
 2. **Auth strategy `keycloak-kong`** (`openid-connect`): validates the bearer
-   token against `http://keycloak:8080/realms/kong` and maps its `mcp_role`
-   claim to the AI Consumer with that name (`consumer_claims: [["mcp_role"]]`,
-   `consumer_by: username`, `consumer_optional: false`). It also copies the
-   token's `preferred_username` into an `X-Authenticated-User` header on every
-   request it forwards to pyATS (`upstream_headers_claims` /
-   `upstream_headers_names`), so the MCP server knows which user made each
-   tool call, not just their role. Kong replaces any `X-Authenticated-User`
-   header the client sends with the value from the token, so it can't be
-   faked.
-3. **AI Consumers `netops-admin` and `netops-viewer`**: one per role.
-4. **Access rules on `pyats-tools`**:
+   token against `http://keycloak:8080/realms/kong` and maps its `groups`
+   claim to the AI Consumer Groups with those names
+   (`consumer_groups_claim: [groups]`, `consumer_groups_optional: false`).
+   No AI Consumer per user is needed: Konnect allows either `consumer_claims` or `consumer_groups_claim` on a strategy, and this one only maps groups. It also
+   copies the token's `preferred_username` and `groups` into
+   `X-Authenticated-User` / `X-Authenticated-Groups` headers on every request
+   it forwards to pyATS (`upstream_headers_claims` /
+   `upstream_headers_names`), so the MCP server and the logs know which user
+   made each tool call. Kong replaces any such header the client sends with
+   the value from the token, so it can't be faked.
+3. **AI Consumer Groups `netops-admin` and `netops-viewer`**, named like the
+   Keycloak groups.
+4. **Access rules and OAuth discovery on `pyats-tools`**:
    ```yaml
    access:
      auth_strategies: [keycloak-kong]
-     acl_attribute_type: consumer
-     acls:              { allow: [netops-admin, netops-viewer] }   # who may connect
+     acl_attribute_type: consumer                                  # ACLs name AI Consumer Groups
      default_tool_acls: { allow: [netops-admin, netops-viewer] }   # tools without their own rule
+     metadata:                                                     # OAuth Protected Resource Metadata (RFC 9728)
+       resource: http://localhost:8010/pyats-tools
+       endpoint: /.well-known/oauth-protected-resource/pyats-tools
+       authorization_servers: [http://localhost:8080/realms/kong]
+       scopes_supported: [openid]
    tools:                                                           # replace the default per tool
      - { name: pyats_configure_device,        access: { acls: { allow: [netops-admin] } } }
      - { name: pyats_run_linux_command,       access: { acls: { allow: [netops-admin] } } }
      - { name: pyats_run_dynamic_test,        access: { acls: { allow: [netops-admin] } } }
      - { name: pyats_load_external_inventory, access: { acls: { allow: [netops-admin] } } }
    ```
+   There is no server-level `acls` ("who may connect"): only tokens whose
+   user is in one of the two groups get in anyway, because of
+   `consumer_groups_optional: false`. With `metadata` set, Kong answers a
+   request without a token with `401` and
+   `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/pyats-tools"`,
+   and serves that document. It names Keycloak as the authorization server,
+   which is how an MCP client finds out where to send the user to log in.
+   `authorization_servers` is set explicitly because the strategy's issuer
+   (`keycloak:8080`) only resolves inside Docker.
 
 To see it in the Konnect UI, go to **AI Gateway → ai_gateway_1**:
 
 | Object | Where |
 |---|---|
 | Auth strategy | **Auth Strategies → Keycloak (kong realm)** |
-| Consumers | **Consumers** → `netops-admin`, `netops-viewer` |
+| Consumer groups | **Consumer Groups** → `netops-admin`, `netops-viewer` |
 | Access rules | **MCP servers → pyATS Tools** → **ACLs** (attribute type, **Default tool ACL**) and **Tools** |
 
 `pyats-tools` is a passthrough listener, so Konnect never stores the pyATS
@@ -233,17 +266,27 @@ against the server, so a typo silently leaves that tool open to viewers.
 
 #### 3. Connecting Claude Code
 
-Users log in once with [keycloak/mcp-auth.sh](keycloak/mcp-auth.sh), and
-Claude Code fetches a fresh token from it whenever it connects.
+Claude Code handles the login itself, the standard MCP authorization flow.
+The `pyats` entry in [.mcp.json](.mcp.json) has no credentials, only the
+Keycloak client to sign in with:
 
-`./keycloak/mcp-auth.sh login` exchanges your password for an offline refresh
-token and stores only that token in `~/.config/pyats-mcp/session` (mode
-600), never the password. The `pyats` entry in [.mcp.json](.mcp.json) runs
-`./keycloak/mcp-auth.sh headers` as its `headersHelper` on every connect,
-trading the stored token for a fresh access token. If a call gets a 401 or
-403, Claude Code runs the helper again and retries once. Claude Code runs
-the helper without a terminal, so it can't prompt you; that's why `login` is
-a separate step.
+```json
+"pyats": {
+  "type": "http",
+  "url": "http://localhost:8010/pyats-tools",
+  "oauth": { "clientId": "claude-code", "callbackPort": 33418 }
+}
+```
+
+On the first connect Kong answers 401 and points to its Protected Resource
+Metadata. Claude Code follows it to Keycloak and opens the Keycloak login
+page in your browser. After you sign in, Keycloak redirects to Claude Code's
+local listener on port 33418 with an authorization code, which Claude Code
+exchanges (with its PKCE verifier) for an access token and a refresh token.
+Claude Code keeps them in its own credential store, refreshes the access
+token by itself, and shows the server as authenticated in `/mcp`. No password
+ever passes through Claude Code. To act as someone else, use **Clear
+authentication** in `/mcp` and sign in again.
 
 #### 4. Observability
 
@@ -251,8 +294,8 @@ a separate step.
 attaches an `http-log` policy to `pyats-tools`, so the data plane sends a log
 record for every MCP request to Vector. Vector turns each record into one
 event per MCP call (who, role, tool, decision, request, reply) and stores it
-in Loki, and a Grafana dashboard shows it. See
-[the observability guide](docs/observability.md).
+in Splunk Cloud through the HTTP Event Collector, where a Splunk dashboard
+shows it. See [the observability guide](docs/observability.md).
 
 ### Request flow
 
@@ -265,9 +308,16 @@ sequenceDiagram
     participant G as kong-ai-dp (AI Gateway)
     participant P as pyats-mcp
 
-    U->>C: ./keycloak/mcp-auth.sh login (username + password)
-    C->>K: password grant (client mcp-client)
-    K-->>C: access token + refresh token (claim mcp_role)
+    C->>G: MCP initialize (no token yet)
+    G-->>C: 401 + WWW-Authenticate: resource_metadata=…/.well-known/oauth-protected-resource/pyats-tools
+    C->>G: GET Protected Resource Metadata
+    G-->>C: authorization_servers: [http://localhost:8080/realms/kong]
+    C->>K: authorization server metadata (/.well-known/…)
+    C->>U: open browser on the Keycloak login page (client claude-code, PKCE)
+    U->>K: username + password
+    K-->>C: redirect to localhost:33418/callback with code
+    C->>K: code + PKCE verifier
+    K-->>C: access token + refresh token (claim groups)
 
     C->>G: MCP request with header "Authorization: Bearer access-token"
     G->>K: discovery + signing keys (JWKS, cached)
@@ -275,22 +325,22 @@ sequenceDiagram
     alt token missing or invalid
         G-->>C: 401 Unauthorized
     end
-    G->>G: mcp_role claim → AI Consumer (netops-admin / netops-viewer)
-    alt no AI Consumer for that role
+    G->>G: groups claim → AI Consumer Groups (netops-admin / netops-viewer)
+    alt user in neither group
         G-->>C: 403 Forbidden
     end
 
     C->>G: tools/list
     G->>P: tools/list
     P-->>G: all 9 tools
-    G-->>C: only the tools this consumer may use
+    G-->>C: only the tools these groups may use
 
     C->>G: tools/call pyats_configure_device
-    alt consumer is netops-admin
+    alt user is in netops-admin
         G->>P: tools/call
         P-->>G: result
         G-->>C: result
-    else consumer is netops-viewer
+    else user is only in netops-viewer
         G-->>C: 403 Forbidden (never reaches pyATS)
     end
 ```
@@ -301,21 +351,21 @@ Every allow/deny decision is written to the AI Gateway's audit log.
 
 | Path | Purpose |
 |---|---|
-| [docker-compose.yml](docker-compose.yml) | `kong-ai-dp`, `keycloak` + `postgres`, `pyats-mcp`; `vector`, `loki`, `grafana` in the `observability` profile |
+| [docker-compose.yml](docker-compose.yml) | `kong-ai-dp`, `keycloak` + `postgres`, `pyats-mcp`; `vector` in the `observability` profile |
 | [konnect/create-ai-gateway.sh](konnect/create-ai-gateway.sh) | Creates the AI Gateway in Konnect, the data plane certificate and the `AI_*` values in `.env` |
-| [konnect/create-mcp-acl.sh](konnect/create-mcp-acl.sh) | Creates the `pyats-tools` MCP server, the `keycloak-kong` auth strategy, the two AI Consumers and the access rules |
+| [konnect/create-mcp-acl.sh](konnect/create-mcp-acl.sh) | Creates the `pyats-tools` MCP server, the `keycloak-kong` auth strategy, the two AI Consumer Groups, the access rules and the OAuth discovery metadata |
 | [konnect/create-mcp-observability.sh](konnect/create-mcp-observability.sh) | Creates the `mcp-http-log` policy and attaches it to `pyats-tools` (`remove` undoes it) |
-| [observability/](observability/) | Vector pipeline, Grafana data source and the MCP dashboard |
+| [observability/](observability/) | Vector pipeline: Kong log records in, Splunk HEC events out |
+| [splunk/](splunk/) | The MCP dashboard, and `setup.sh` (index, HEC token, dashboard) |
 | [docs/run-it-yourself.md](docs/run-it-yourself.md) | Setup steps, ports, debugging, tear-down |
-| [docs/observability.md](docs/observability.md) | How the Vector → Loki → Grafana stack works, with real log examples |
-| [keycloak/setup.sh](keycloak/setup.sh) | Creates the `kong` realm, `mcp-client`, the `mcp_role` claim and the two users |
-| [keycloak/mcp-auth.sh](keycloak/mcp-auth.sh) | `login` / `status` / `logout`, and the `headers` helper Claude Code runs |
-| [keycloak/test-mcp-acl.sh](keycloak/test-mcp-acl.sh) | Checks the rules through Kong as each user |
-| [.mcp.json](.mcp.json), [.claude/settings.json](.claude/settings.json) | The `pyats` server for Claude Code, pre-approved |
+| [docs/observability.md](docs/observability.md) | How the Vector → Splunk Cloud pipeline works, with real log examples |
+| [keycloak/setup.sh](keycloak/setup.sh) | Creates the `kong` realm, the two groups and the `groups` claim, the `claude-code` and `mcp-client` clients, and the two users |
+| [keycloak/test-mcp-acl.sh](keycloak/test-mcp-acl.sh) | Checks the OAuth discovery and the rules through Kong as each user |
+| [.mcp.json](.mcp.json), [.claude/settings.json](.claude/settings.json) | The `pyats` server for Claude Code (OAuth sign-in via Keycloak), pre-approved |
 
 ## Next steps
 
 | Document | What's in it |
 |---|---|
 | [🚀 Run it yourself](docs/run-it-yourself.md) | Prerequisites, then step by step: create the AI Gateway, set up Keycloak, protect the MCP server, use it from the CLI and Claude Code, and turn on observability. Also ports, debugging and tear-down. |
-| [📊 Observability](docs/observability.md) | What Vector, Loki and Grafana each do, what an MCP event contains, the dashboard, and one real tool call followed from Kong's log record to a Grafana panel. |
+| [📊 Observability](docs/observability.md) | What Vector and Splunk Cloud each do, what an MCP event contains, the dashboard, SPL searches, and one real tool call followed from Kong's log record to a Splunk search. |

@@ -4,7 +4,7 @@
 #   - "mcp-http-log" AI Gateway policy (http-log): Kong POSTs each request's
 #     log record - consumer, authenticated user, MCP method/tool, and the
 #     request/response payloads (the server has logging.payloads on) - to
-#     Vector, which forwards it to Loki for Grafana.
+#     Vector, which forwards it to Splunk Cloud (HEC).
 #   - attaches the policy to the MCP server (its "policies" list).
 # Safe to re-run: the policy is updated in place and attached only once.
 #

@@ -1,13 +1,13 @@
 # Receives the AI Gateway's http-log records (policy "mcp-http-log", see
 # konnect/create-mcp-observability.sh) and turns each into one event per MCP
-# JSON-RPC call, then ships them to Loki.
+# JSON-RPC call, then ships them to Splunk Cloud's HTTP Event Collector.
 #
 # Event fields: user (Keycloak preferred_username, from X-Authenticated-User),
-# role (AI Consumer), session, method, tool, action (allow / deny / reject),
+# role (Keycloak groups = AI Consumer Groups, from X-Authenticated-Groups),
+# session, method, tool, action (allow / deny / reject),
 # status, latency_ms, arguments, request (inbound JSON-RPC), response
 # (outbound reply), result (the tool's text output), is_error, error, level
-# (info / warn for deny and reject / error; without it Loki guesses "error"
-# from the field names).
+# (info / warn for deny and reject / error).
 
 sources:
   kong:
@@ -27,7 +27,7 @@ transforms:
       base = {
         "timestamp": ts,
         "user": r.request.headers."x-authenticated-user" || "anonymous",
-        "role": r.consumer.username || "none",
+        "role": (string(r.request.headers."x-authenticated-groups") ?? r.consumer.username) || "none",
         "session": r.ai.mcp.mcp_session_id || "",
         "status": r.response.status,
         "client_ip": r.client_ip,
@@ -84,21 +84,31 @@ transforms:
       }
       . = events
 
+# Ships the MCP events to Splunk Cloud through the HTTP Event Collector (HEC),
+# for the dashboard in splunk/mcp-tools.json. Set in .env:
+#   SPLUNK_HEC_ENDPOINT  https://http-inputs-<stack>.splunkcloud.com
+#                        (trial stacks: https://prd-p-xxxxx.splunkcloud.com:8088)
+#   SPLUNK_HEC_TOKEN     the HEC token (splunk/setup.sh can create it)
+#   SPLUNK_INDEX         index the token may write to (default kong_mcp)
+#   SPLUNK_HEC_VERIFY_TLS  false for trial stacks, whose :8088 cert is self-signed
+#
+# Each event is the flat JSON built above. Splunk extracts its
+# fields at search time (user, role, tool, action, latency_ms, ...), and the
+# event's "timestamp" becomes _time.
 sinks:
-  loki:
-    type: loki
+  splunk:
+    type: splunk_hec_logs
     inputs: [mcp_events]
-    endpoint: http://loki:3100
+    endpoint: "${SPLUNK_HEC_ENDPOINT}"
+    default_token: "${SPLUNK_HEC_TOKEN}"
+    index: "${SPLUNK_INDEX:-kong_mcp}"
+    sourcetype: "kong:mcp"
+    source: "kong-ai-gateway:pyats-tools"
     encoding:
       codec: json
       except_fields: [timestamp]
-    # Low-cardinality labels to filter on; the rest stays in the JSON line.
-    labels:
-      job: kong-mcp
-      mcp_server: pyats-tools
-      method: "{{ method }}"
-      tool: "{{ tool }}"
-      action: "{{ action }}"
-      role: "{{ role }}"
-      user: "{{ user }}"
-    out_of_order_action: accept
+    # Splunk Cloud HEC tokens don't use indexer acknowledgement by default.
+    acknowledgements:
+      indexer_acknowledgements_enabled: false
+    tls:
+      verify_certificate: ${SPLUNK_HEC_VERIFY_TLS:-true}

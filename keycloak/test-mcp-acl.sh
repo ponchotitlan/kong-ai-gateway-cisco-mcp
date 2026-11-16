@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Exercises the pyats-tools MCP ACLs through Kong as each demo user:
-#   1. no token                       -> 401
+#   1. no token                       -> 401 + WWW-Authenticate pointing at
+#                                        the Protected Resource Metadata,
+#                                        which names Keycloak (what Claude
+#                                        Code follows to open the login page)
 #   2. tools/list per user            -> only the tools that user may see
 #   3. raw tools/call of a config tool -> 403 for the viewer, allowed for admin
 # The tools/call sends an empty config, so even the admin call doesn't change
-# anything on the device.
+# anything on the device. Tokens come from the password grant on mcp-client
+# so this runs unattended; Claude Code gets the same groups claim through
+# the browser login on the claude-code client.
 #
 # Usage: ./keycloak/test-mcp-acl.sh
 set -euo pipefail
@@ -45,13 +50,23 @@ open_session() {
 }
 
 echo "== No token"
-curl -s -o /dev/null -w "initialize -> HTTP %{http_code}\n" -X POST "$MCP_URL" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}'
+hdrs=$(curl -s -o /dev/null -D - -X POST "$MCP_URL" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}')
+echo "initialize -> HTTP $(head -1 <<<"$hdrs" | awk '{print $2}')"
+challenge=$(grep -i '^www-authenticate:' <<<"$hdrs" | cut -d' ' -f2- | tr -d '\r' || true)
+echo "WWW-Authenticate: ${challenge:-<missing - access.metadata not applied?>}"
+prm=$(sed -n 's/.*resource_metadata="\([^"]*\)".*/\1/p' <<<"$challenge")
+if [ -n "$prm" ]; then
+  echo "Protected Resource Metadata ($prm):"
+  curl -s "$prm" | jq -c '{resource, authorization_servers, scopes_supported}'
+fi
 
 for user in netops-viewer-user netops-admin-user; do
   echo
   echo "== $user"
   t=$(token "$user")
+  cut -d. -f2 <<<"$t" | tr '_-' '/+' | { p=$(cat); while [ $(( ${#p} % 4 )) -ne 0 ]; do p="$p="; done; base64 -d <<<"$p"; } \
+    | jq -r '"token: \(.preferred_username), groups \(.groups // [] | join(","))"'
   s=$(open_session "$t")
 
   out=$(mcp "$t" "$s" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')

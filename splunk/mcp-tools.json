@@ -1,0 +1,573 @@
+{
+  "title": "MCP tool usage (Kong AI Gateway)",
+  "description": "Who called which pyATS MCP tool through the Kong AI Gateway, what the ACL decided, and what the tool answered.",
+  "inputs": {
+    "input_time": {
+      "type": "input.timerange",
+      "title": "Time range",
+      "options": {
+        "token": "global_time",
+        "defaultValue": "-1h,now"
+      }
+    },
+    "input_user": {
+      "type": "input.dropdown",
+      "title": "User",
+      "dataSources": {
+        "primary": "ds_input_user"
+      },
+      "options": {
+        "items": ">frame(label, value) | prepend(formattedStatics) | objects()",
+        "token": "user",
+        "defaultValue": "*"
+      },
+      "context": {
+        "formattedConfig": {
+          "number": {
+            "prefix": ""
+          }
+        },
+        "formattedStatics": ">statics | formatByType(formattedConfig)",
+        "statics": [
+          [
+            "All"
+          ],
+          [
+            "*"
+          ]
+        ],
+        "label": ">primary | seriesByName(\"user\") | renameSeries(\"label\") | formatByType(formattedConfig)",
+        "value": ">primary | seriesByName(\"user\") | renameSeries(\"value\") | formatByType(formattedConfig)"
+      }
+    },
+    "input_role": {
+      "type": "input.dropdown",
+      "title": "Role",
+      "dataSources": {
+        "primary": "ds_input_role"
+      },
+      "options": {
+        "items": ">frame(label, value) | prepend(formattedStatics) | objects()",
+        "token": "role",
+        "defaultValue": "*"
+      },
+      "context": {
+        "formattedConfig": {
+          "number": {
+            "prefix": ""
+          }
+        },
+        "formattedStatics": ">statics | formatByType(formattedConfig)",
+        "statics": [
+          [
+            "All"
+          ],
+          [
+            "*"
+          ]
+        ],
+        "label": ">primary | seriesByName(\"role\") | renameSeries(\"label\") | formatByType(formattedConfig)",
+        "value": ">primary | seriesByName(\"role\") | renameSeries(\"value\") | formatByType(formattedConfig)"
+      }
+    },
+    "input_tool": {
+      "type": "input.dropdown",
+      "title": "Tool",
+      "dataSources": {
+        "primary": "ds_input_tool"
+      },
+      "options": {
+        "items": ">frame(label, value) | prepend(formattedStatics) | objects()",
+        "token": "tool",
+        "defaultValue": "*"
+      },
+      "context": {
+        "formattedConfig": {
+          "number": {
+            "prefix": ""
+          }
+        },
+        "formattedStatics": ">statics | formatByType(formattedConfig)",
+        "statics": [
+          [
+            "All"
+          ],
+          [
+            "*"
+          ]
+        ],
+        "label": ">primary | seriesByName(\"tool\") | renameSeries(\"label\") | formatByType(formattedConfig)",
+        "value": ">primary | seriesByName(\"tool\") | renameSeries(\"value\") | formatByType(formattedConfig)"
+      }
+    },
+    "input_action": {
+      "type": "input.dropdown",
+      "title": "Decision",
+      "dataSources": {
+        "primary": "ds_input_action"
+      },
+      "options": {
+        "items": ">frame(label, value) | prepend(formattedStatics) | objects()",
+        "token": "action",
+        "defaultValue": "*"
+      },
+      "context": {
+        "formattedConfig": {
+          "number": {
+            "prefix": ""
+          }
+        },
+        "formattedStatics": ">statics | formatByType(formattedConfig)",
+        "statics": [
+          [
+            "All"
+          ],
+          [
+            "*"
+          ]
+        ],
+        "label": ">primary | seriesByName(\"action\") | renameSeries(\"label\") | formatByType(formattedConfig)",
+        "value": ">primary | seriesByName(\"action\") | renameSeries(\"value\") | formatByType(formattedConfig)"
+      }
+    }
+  },
+  "defaults": {
+    "dataSources": {
+      "ds.search": {
+        "options": {
+          "queryParameters": {
+            "earliest": "$global_time.earliest$",
+            "latest": "$global_time.latest$"
+          },
+          "refresh": "30s",
+          "refreshType": "delay"
+        }
+      }
+    }
+  },
+  "visualizations": {
+    "viz_header": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## MCP tool usage (Kong AI Gateway)\nWho called which pyATS MCP tool through the Kong AI Gateway, what the ACL decided, and what the tool answered. Events come from Vector (index `kong_mcp`, sourcetype `kong:mcp`).",
+        "fontColor": "#FFFFFF"
+      }
+    },
+    "viz_kpi_calls": {
+      "type": "splunk.singlevalue",
+      "title": "Tool calls",
+      "dataSources": {
+        "primary": "ds_kpi_calls"
+      },
+      "options": {
+        "majorFontSize": 56
+      }
+    },
+    "viz_denied": {
+      "type": "splunk.singlevalue",
+      "title": "Denied by ACL",
+      "dataSources": {
+        "primary": "ds_denied"
+      },
+      "options": {
+        "majorFontSize": 56,
+        "majorColor": "> majorValue | rangeValue(majorColorConfig)"
+      },
+      "context": {
+        "majorColorConfig": [
+          {
+            "to": 1,
+            "value": "#53A051"
+          },
+          {
+            "from": 1,
+            "value": "#F8BE34"
+          }
+        ]
+      }
+    },
+    "viz_errors": {
+      "type": "splunk.singlevalue",
+      "title": "Tool errors",
+      "dataSources": {
+        "primary": "ds_errors"
+      },
+      "options": {
+        "majorFontSize": 56,
+        "majorColor": "> majorValue | rangeValue(majorColorConfig)"
+      },
+      "context": {
+        "majorColorConfig": [
+          {
+            "to": 1,
+            "value": "#53A051"
+          },
+          {
+            "from": 1,
+            "value": "#DC4E41"
+          }
+        ]
+      }
+    },
+    "viz_users": {
+      "type": "splunk.singlevalue",
+      "title": "Active users",
+      "dataSources": {
+        "primary": "ds_users"
+      },
+      "options": {
+        "majorFontSize": 56
+      }
+    },
+    "viz_rejected": {
+      "type": "splunk.singlevalue",
+      "title": "Rejected (no / bad token)",
+      "dataSources": {
+        "primary": "ds_rejected"
+      },
+      "options": {
+        "majorFontSize": 56,
+        "majorColor": "> majorValue | rangeValue(majorColorConfig)"
+      },
+      "context": {
+        "majorColorConfig": [
+          {
+            "to": 1,
+            "value": "#53A051"
+          },
+          {
+            "from": 1,
+            "value": "#F8BE34"
+          }
+        ]
+      }
+    },
+    "viz_by_tool": {
+      "type": "splunk.column",
+      "title": "Tool calls by tool",
+      "dataSources": {
+        "primary": "ds_by_tool"
+      },
+      "options": {
+        "legendDisplay": "bottom",
+        "xAxisTitleVisibility": "hide",
+        "yAxisTitleText": "calls",
+        "stackMode": "stacked"
+      }
+    },
+    "viz_by_user": {
+      "type": "splunk.column",
+      "title": "Tool calls by user",
+      "dataSources": {
+        "primary": "ds_by_user"
+      },
+      "options": {
+        "legendDisplay": "bottom",
+        "xAxisTitleVisibility": "hide",
+        "yAxisTitleText": "calls",
+        "stackMode": "stacked"
+      }
+    },
+    "viz_who": {
+      "type": "splunk.table",
+      "title": "Who called what",
+      "description": "Click a row to filter on that user",
+      "dataSources": {
+        "primary": "ds_who"
+      },
+      "options": {
+        "count": 10
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "token": "user",
+                "key": "row.user.value"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "viz_latency": {
+      "type": "splunk.line",
+      "title": "Tool latency through Kong (avg, ms)",
+      "dataSources": {
+        "primary": "ds_latency"
+      },
+      "options": {
+        "legendDisplay": "bottom",
+        "xAxisTitleVisibility": "hide",
+        "yAxisTitleText": "ms",
+        "nullValueDisplay": "connect"
+      }
+    },
+    "viz_calls": {
+      "type": "splunk.table",
+      "title": "Tool calls (when, who, what)",
+      "dataSources": {
+        "primary": "ds_calls"
+      },
+      "options": {
+        "count": 15
+      }
+    },
+    "viz_events": {
+      "type": "splunk.events",
+      "title": "Inbound request and outbound reply",
+      "description": "Expand an event for every field",
+      "dataSources": {
+        "primary": "ds_events"
+      },
+      "options": {}
+    }
+  },
+  "dataSources": {
+    "ds_input_action": {
+      "type": "ds.search",
+      "name": "Decision values",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" | stats count by action | sort action"
+      }
+    },
+    "ds_input_role": {
+      "type": "ds.search",
+      "name": "Role values",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" | stats count by role | sort role"
+      }
+    },
+    "ds_input_tool": {
+      "type": "ds.search",
+      "name": "Tool values",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" | stats count by tool | sort tool"
+      }
+    },
+    "ds_input_user": {
+      "type": "ds.search",
+      "name": "User values",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" | stats count by user | sort user"
+      }
+    },
+    "ds_by_tool": {
+      "type": "ds.search",
+      "name": "Tool calls by tool",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" | timechart count BY tool"
+      }
+    },
+    "ds_by_user": {
+      "type": "ds.search",
+      "name": "Tool calls by user",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" | timechart count BY user"
+      }
+    },
+    "ds_calls": {
+      "type": "ds.search",
+      "name": "Tool calls (when, who, what)",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\"\n| eval when=strftime(_time, \"%Y-%m-%d %H:%M:%S\")\n| table when user role tool action status latency_ms arguments result error\n| rename latency_ms AS \"latency (ms)\""
+      }
+    },
+    "ds_denied": {
+      "type": "ds.search",
+      "name": "Denied by ACL",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" action=\"deny\" | stats count"
+      }
+    },
+    "ds_errors": {
+      "type": "ds.search",
+      "name": "Tool errors",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" action=\"allow\" is_error=true | stats count"
+      }
+    },
+    "ds_events": {
+      "type": "ds.search",
+      "name": "Inbound request and outbound reply",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\""
+      }
+    },
+    "ds_kpi_calls": {
+      "type": "ds.search",
+      "name": "Tool calls (count)",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" | stats count"
+      }
+    },
+    "ds_latency": {
+      "type": "ds.search",
+      "name": "Tool latency through Kong (avg, ms)",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" action=\"allow\" | timechart avg(latency_ms) BY tool"
+      }
+    },
+    "ds_rejected": {
+      "type": "ds.search",
+      "name": "Rejected (no / bad token)",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" action=\"reject\" | stats count"
+      }
+    },
+    "ds_users": {
+      "type": "ds.search",
+      "name": "Active users",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" user!=\"anonymous\" | stats dc(user) AS users"
+      }
+    },
+    "ds_who": {
+      "type": "ds.search",
+      "name": "Who called what",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:mcp\" method=\"tools/call\" user=\"$user$\" role=\"$role$\" tool=\"$tool$\" action=\"$action$\" | stats count AS calls BY user role tool action | sort - calls"
+      }
+    }
+  },
+  "layout": {
+    "type": "absolute",
+    "options": {
+      "width": 1440,
+      "height": 1960,
+      "display": "auto-scale",
+      "backgroundColor": "#111215"
+    },
+    "globalInputs": [
+      "input_time",
+      "input_user",
+      "input_role",
+      "input_tool",
+      "input_action"
+    ],
+    "structure": [
+      {
+        "item": "viz_header",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 10,
+          "w": 1400,
+          "h": 70
+        }
+      },
+      {
+        "item": "viz_kpi_calls",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 90,
+          "w": 272,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_denied",
+        "type": "block",
+        "position": {
+          "x": 302,
+          "y": 90,
+          "w": 272,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_errors",
+        "type": "block",
+        "position": {
+          "x": 584,
+          "y": 90,
+          "w": 272,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_users",
+        "type": "block",
+        "position": {
+          "x": 866,
+          "y": 90,
+          "w": 272,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_rejected",
+        "type": "block",
+        "position": {
+          "x": 1148,
+          "y": 90,
+          "w": 272,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_by_tool",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 240,
+          "w": 695,
+          "h": 320
+        }
+      },
+      {
+        "item": "viz_by_user",
+        "type": "block",
+        "position": {
+          "x": 725,
+          "y": 240,
+          "w": 695,
+          "h": 320
+        }
+      },
+      {
+        "item": "viz_who",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 580,
+          "w": 560,
+          "h": 340
+        }
+      },
+      {
+        "item": "viz_latency",
+        "type": "block",
+        "position": {
+          "x": 590,
+          "y": 580,
+          "w": 830,
+          "h": 340
+        }
+      },
+      {
+        "item": "viz_calls",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 940,
+          "w": 1400,
+          "h": 460
+        }
+      },
+      {
+        "item": "viz_events",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 1420,
+          "w": 1400,
+          "h": 520
+        }
+      }
+    ]
+  }
+}

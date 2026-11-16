@@ -3,7 +3,10 @@
     "pyats": {
       "type": "http",
       "url": "http://localhost:8010/pyats-tools",
-      "headersHelper": "./keycloak/mcp-auth.sh headers"
+      "oauth": {
+        "clientId": "claude-code",
+        "callbackPort": 33418
+      }
     }
   }
 }
