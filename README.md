@@ -94,45 +94,41 @@ not MFA on every request.
 ## General architecture
 
 ```mermaid
-flowchart LR
-    clients["🤖 <b>AI clients</b><br/>Claude Code · agents · CLI"]
+flowchart TB
+    CL["🤖 <b>AI clients</b><br/><i>Claude Code · agents · CLI</i>"]
+    DP["🦍 <b>Kong AI Gateway: data plane</b><br/>token + Duo proof → tool rules → log"]
+    CG["🛂 <b>cisco-guard</b><br/>① AI Defense inspects<br/>② Duo push, dangerous tools only"]
+    PY["🌐 <b>pyATS MCP server</b>"]
+    NET["🖧 <b>Network devices</b>"]
 
-    subgraph idp["Identity"]
+    CL -->|"② MCP request + token"| DP
+    DP -->|"③ allowed calls only"| CG --> PY --> NET
+
+    subgraph ID ["Identity"]
         direction TB
-        kc["🔑 <b>Keycloak</b><br/><i>users and roles</i>"]
-        duo1["📱 <b>Cisco Duo</b><br/><i>MFA at login</i>"]
-        kc <--> duo1
+        KC["🔑 <b>Keycloak</b><br/><i>users and roles</i>"]
+        DUO["📲 <b>Cisco Duo</b><br/><i>MFA at login and push approval</i>"]
+        KC -. MFA .-> DUO
     end
 
-    subgraph gw["Kong AI Gateway"]
+    subgraph CP ["Configuration"]
         direction TB
-        cp["☁️ <b>Control plane</b><br/>Kong Konnect<br/><i>configuration</i>"]
-        dp["🛡️ <b>Data plane</b><br/>authenticate (token + Duo proof) → authorize tool → log"]
-        cp -- "config push" --> dp
+        KON["☁️ <b>Kong Konnect</b><br/><i>control plane</i>"]
     end
 
-    subgraph servers["Cisco side"]
+    subgraph SEC ["Security and visibility"]
         direction TB
-        guard["🧩 <b>cisco-guard</b><br/>① AI Defense inspects<br/>② Duo push, dangerous tools only"]
-        pyats["pyATS MCP"]
-        more["more MCP servers<br/><i>future use cases</i>"]
-        guard --> pyats
+        AID["🛡️ <b>Cisco AI Defense</b><br/><i>request and result inspection</i>"]
+        OBS["📊 <b>Vector · Splunk Cloud</b><br/><i>observability</i>"]
     end
 
-    aid["🛡️ <b>Cisco AI Defense</b><br/><i>request and result inspection</i>"]
-    duo2["📱 <b>Cisco Duo</b><br/><i>push approval</i>"]
-    net["🌐 <b>Network</b><br/>devices and platforms"]
-    obs["📊 <b>Observability</b><br/>Vector · Splunk Cloud"]
-
-    clients -. "① log in (password + Duo)" .-> idp
-    clients -- "② MCP request + token" --> dp
-    dp -. "verify token" .-> kc
-    dp -- "③ allowed calls only" --> guard
-    guard <--> aid
-    guard <--> duo2
-    servers --> net
-    dp -- "④ one record per call" --> obs
-    guard -- "④ Duo and AI Defense decisions" --> obs
+    CL -. "① log in (password + Duo)" .-> KC
+    DP -. "verify token" .-> KC
+    KON -. "config push" .-> DP
+    CG -. "push approval" .-> DUO
+    CG -. "inspect" .-> AID
+    DP -. "④ one record per call" .-> OBS
+    CG -. "④ Duo and AI Defense decisions" .-> OBS
 ```
 
 Every request is authenticated, authorized per tool, checked by Cisco AI
