@@ -1,6 +1,6 @@
 # Run it yourself
 
-[📖 Overview](../README.md) · **🚀 Run it yourself** · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · **🚀 Run it yourself** · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
 
 Set up the PoC described in the [overview](../README.md) on your laptop:
 Kong AI Gateway in front of the pyATS MCP server, users in Keycloak, and
@@ -210,7 +210,7 @@ group: their next token no longer carries it. Nothing changes in Kong.
 This creates the MCP server, the Keycloak auth strategy, the two AI
 Consumer Groups, the tool rules and the OAuth discovery metadata described
 in
-[Authentication and tool rules](../README.md#2-authentication-and-tool-rules-kong-ai-gateway).
+[Authentication and tool rules](implementation.md#2-authentication-and-tool-rules-kong-ai-gateway).
 It's safe to re-run, but it resets the auth strategy and the access rules
 to the ones in the script, overwriting changes made in the UI.
 
@@ -428,7 +428,7 @@ access token by itself while your Keycloak session lasts. When it ends,
   `disabledMcpjsonServers` in your `.claude/settings.local.json`.
 
 How the login works is described in
-[Connecting Claude Code](../README.md#3-connecting-claude-code).
+[Connecting Claude Code](implementation.md#3-connecting-claude-code).
 
 ### Sign in as yourself
 
@@ -662,4 +662,4 @@ strategy and the two AI Consumer Groups.
 
 ---
 
-[📖 Overview](../README.md) · **🚀 Run it yourself** · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · **🚀 Run it yourself** · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)

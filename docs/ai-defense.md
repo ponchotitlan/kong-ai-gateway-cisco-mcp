@@ -1,6 +1,6 @@
 # Cisco AI Defense: inspecting tool traffic
 
-[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · **🛡️ AI Defense** · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · **🛡️ AI Defense** · [📊 Observability](observability.md)
 
 AI Defense answers a question Kong and Duo cannot: **is what is being said to
 the tool, or what the tool said back, an attack?** Kong knows who you are and

@@ -1,6 +1,6 @@
 # Cisco Duo: multi-factor login
 
-[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · **🔐 Duo** · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · [🚀 Run it yourself](run-it-yourself.md) · **🔐 Duo** · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
 
 Duo appears twice in this PoC, and they are different things:
 

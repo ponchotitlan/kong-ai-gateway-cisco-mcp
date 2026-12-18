@@ -1,6 +1,6 @@
 # cisco-guard
 
-[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · **🧩 cisco-guard** · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · **🧩 cisco-guard** · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
 
 A small service between Kong and the pyATS MCP server. Kong decides **who**
 may call **which tool**; `cisco-guard` is where Cisco-specific checks run before

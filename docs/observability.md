@@ -1,6 +1,6 @@
 # Observability: who used which MCP tool
 
-[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · **📊 Observability**
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · **📊 Observability**
 
 The AI Gateway logs every MCP request. This guide explains how those logs
 reach a Splunk Cloud dashboard, how to set them up, what they contain, and
@@ -534,4 +534,4 @@ and the rest in the field sidebar, and the event shown as collapsible JSON.
 
 ---
 
-[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · **📊 Observability**
+[📖 Overview](../README.md) · [🏗️ Architecture](architecture.md) · [🔧 Implementation](implementation.md) · [🚀 Run it yourself](run-it-yourself.md) · **📊 Observability**
