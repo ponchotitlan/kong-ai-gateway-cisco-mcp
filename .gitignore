@@ -4,3 +4,6 @@ certs/kong-ai/
 certs/*.crt
 certs/*.pem
 *.pem
+PLAN.md
+testbed.yaml
+ai-defense/reports/*-mock.*

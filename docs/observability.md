@@ -1,6 +1,6 @@
 # Observability: who used which MCP tool
 
-[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · **📊 Observability**
+[📖 Overview](../README.md) · [🚀 Run it yourself](run-it-yourself.md) · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · **📊 Observability**
 
 The AI Gateway logs every MCP request. This guide explains how those logs
 reach a Splunk Cloud dashboard, how to set them up, what they contain, and
@@ -249,6 +249,19 @@ The definition is plain Dashboard Studio JSON:
 - **Click to filter:** **Who called what** has a `drilldown.setToken`
   event handler that sets `$user$` from the clicked row.
 
+### The cisco-guard dashboard
+
+[splunk/cisco-guard.json](../splunk/cisco-guard.json) is a second dashboard,
+installed by the same `splunk/setup.sh`, for what Kong cannot see: the Duo
+push decisions (approved, denied, timed out, Duo unreachable) and the AI
+Defense verdicts (allowed, would block, blocked). The guard also writes a
+`redaction` event (rule counts and a total, never the secret) when it removes
+secrets from a result; the dashboard has no panel for it yet, search
+`sourcetype="kong:guard" event=redaction`. The events are the
+`cisco-guard` JSON lines described in [guard.md](guard.md) and
+[ai-defense.md](ai-defense.md), forwarded by Vector. They never contain
+tool arguments or results.
+
 ## Searches to try
 
 Open **Search & Reporting** and try:
@@ -399,7 +412,7 @@ AI Gateway adds for MCP traffic. Abridged; `◀` marks what Vector uses:
   },
   "latencies": { "request": 14127, "proxy": 3, "kong": 2, … },
   "route": { "name": "pyats-tools-route", … },
-  "service": { "name": "pyats-tools", "host": "pyats-mcp", "port": 8000, … },
+  "service": { "name": "pyats-tools", "host": "pyats-mcp", "port": 8080, … },
   "ai": {
     "mcp": {
       "mcp_session_id": "730c63ba3c864d7d8dc447b91bb3c50a",           // ◀

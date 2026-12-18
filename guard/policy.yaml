@@ -1,0 +1,26 @@
+# Which MCP tools need a Duo push before they run, and what the push shows.
+#
+# Only tools named here are gated; all others pass straight through (Kong has
+# already checked the user's role). The tool names must match pyATS's.
+#   target: argument(s) naming the device(s) the call acts on
+#   detail: argument(s) shown as "what will be done" (first lines, secrets redacted)
+#
+# Not gated on purpose: read-only tools, and the pyats_testbed_* tools, which
+# change only this server's list of devices, not a device.
+duo:
+  timeout_seconds: 45     # wait for the human, then refuse. Keep below Kong's 60s.
+  push_type: "MCP tool call"
+
+tools:
+  pyats_configure_device:        {target: [device_name],  detail: [config_commands]}
+  pyats_configure_with_diff:     {target: [device_name],  detail: [config_commands]}
+  pyats_configure_devices_multi: {target: [device_names], detail: [config_commands]}
+  pyats_pcall_configure_devices: {target: [device_names], detail: [config_commands]}
+  pyats_rollback_config:         {target: [device_name]}
+  pyats_clean_device:            {target: [device_name],  detail: [commands]}
+  pyats_run_linux_command:       {target: [device_name],  detail: [command]}
+  pyats_rest_request:            {target: [device_name],  detail: [method, api_url]}
+  pyats_run_dynamic_test:        {detail: [test_script_content]}
+  pyats_run_blitz:               {target: [device_names], detail: [actions_yaml]}
+  pyats_run_robot:               {detail: [robot_script_content]}
+  pyats_xpresso_request:         {detail: [method, path]}

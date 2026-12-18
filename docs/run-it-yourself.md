@@ -1,6 +1,6 @@
 # Run it yourself
 
-[📖 Overview](../README.md) · **🚀 Run it yourself** · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · **🚀 Run it yourself** · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)
 
 Set up the PoC described in the [overview](../README.md) on your laptop:
 Kong AI Gateway in front of the pyATS MCP server, users in Keycloak, and
@@ -11,6 +11,7 @@ root.
 - [Step 1: Create the AI Gateway](#step-1-create-the-ai-gateway)
 - [Step 2: Set up the Keycloak users](#step-2-set-up-the-keycloak-users)
 - [Step 3: Protect the MCP server](#step-3-protect-the-mcp-server)
+- [Step 3b: Add the Cisco checks (Duo push, AI Defense)](#step-3b-add-the-cisco-checks-duo-push-ai-defense)
 - [Step 4a: Use it from the CLI](#step-4a-use-it-from-the-cli)
 - [Step 4b: Use it from Claude Code](#step-4b-use-it-from-claude-code)
   - [Sign in as yourself](#sign-in-as-yourself)
@@ -25,8 +26,10 @@ root.
 
 - Docker, `jq` and `curl`
 - A Konnect account and a [Personal Access Token](https://cloud.konghq.com/global/account/tokens)
-- The `pyats-mcp:latest` image, built from `../pyATS_MCP` with
-  `docker compose build` there. It mounts `../pyATS_MCP/testbed.yaml`; set
+- The `pyats-mcp` image, which `docker compose up` builds from the upstream
+  [pyATS_MCP](https://github.com/automateyournetwork/pyATS_MCP) repository.
+  It mounts `../pyATS_MCP/testbed.yaml` and reads device credentials from
+  `../pyATS_MCP/.env` (`PYATS_ENV_FILE`); set
   `PYATS_TESTBED_FILE` to use a different testbed.
 - `cisco-ca.pem` in this directory: the corporate root CA that `kong-ai-dp`
   trusts for outbound HTTPS. It's git-ignored, so copy it in yourself. Off
@@ -96,18 +99,30 @@ root.
    This creates the `kong` realm, the `netops-admin` and `netops-viewer`
    groups, a `groups` client scope that puts the user's groups in the access
    token, the `claude-code` client Claude Code signs in with, the
-   `mcp-client` client the test script uses, and the two users. It's safe
-   to re-run, and it upgrades a realm set up by the earlier `mcp_role`
-   version of the script (groups added, `mcp_role` mapper removed).
+   two users, and the token lifetimes. It's safe to re-run, and it upgrades a
+   realm set up by an earlier version of the script.
+
+   Before the first `docker compose up`, set `KEYCLOAK_ADMIN_PASSWORD` and
+   `DEMO_USER_PASSWORD` in `.env` (see [.env.example](../.env.example)); the
+   script warns if they are still the defaults `admin` and `kong`. The
+   admin password is only read when Keycloak starts on an empty database.
+
+   The script also **closes the ways around the browser login**: no client
+   in the realm allows the password grant (a token from just a username and
+   password, with no browser and no MFA), including Keycloak's built-in
+   `admin-cli`. Check it with `./keycloak/test-hardening.sh`.
 
 > [!NOTE]
-> **🖥️ See it in Keycloak:** http://localhost:8080 (`admin` / `admin`) → realm dropdown **kong** → **Realm settings**
+> **🖥️ See it in Keycloak:** http://localhost:8080 (`admin` / your `KEYCLOAK_ADMIN_PASSWORD`) → realm dropdown **kong** → **Realm settings**
 >
 > **General**: the `kong` realm, enabled. **Tokens**: **Access Token
-> Lifespan** is 1 hour.
+> Lifespan** is 5 minutes. **Sessions**: **SSO Session Idle** 30 minutes and
+> **SSO Session Max** 10 hours. Claude Code renews the short token by itself,
+> so a removed user or group takes effect within minutes, and everyone signs
+> in again at least once per working day (or after 30 idle minutes).
 >
 > **Manually:** use the realm dropdown → **Create realm** and name it `kong`,
-> then set the access token lifespan in **Tokens**.
+> then set those values in **Tokens** and **Sessions**.
 
 > [!NOTE]
 > **🖥️ See it in Keycloak:** http://localhost:8080 → realm **kong** → **Client scopes** → **groups**
@@ -139,10 +154,13 @@ root.
 > [!NOTE]
 > **🖥️ See it in Keycloak:** http://localhost:8080 → realm **kong** → **Clients** → **mcp-client**
 >
-> A public client with only **Direct access grants** on: it trades a
-> username and password for a token without a browser. Only
+> **Not there by default.** A public client with only **Direct access
+> grants** on: it trades a username and password for a token without a
+> browser, so it is a way around the login (and, later, around MFA). It is
+> created only if you run `ENABLE_TEST_CLIENT=true ./keycloak/setup.sh`, for
 > [keycloak/test-mcp-acl.sh](../keycloak/test-mcp-acl.sh) and the CLI
-> examples in Step 4a use it; Claude Code never does.
+> examples in Step 4a. Run `./keycloak/setup.sh` again without it to remove
+> the client. Claude Code never uses it.
 
 ![Keycloak client](images/keycloak-client.png)
 
@@ -160,18 +178,24 @@ root.
 ![Keycloak users](images/keycloak-users.png)
 
 2. Check the users and their groups:
-   - **Admin console:** open http://localhost:8080, log in as `admin` /
-     `admin`, switch the realm dropdown from **master** to **kong**, then
+   - **Admin console:** open http://localhost:8080, log in as `admin` with
+     your `KEYCLOAK_ADMIN_PASSWORD` (default `admin`), switch the realm dropdown from **master** to **kong**, then
      **Groups → netops-… → Members**.
    - **CLI:**
      ```bash
      ADMIN=$(curl -s http://localhost:8080/realms/master/protocol/openid-connect/token \
-       -d client_id=admin-cli -d username=admin -d password=admin -d grant_type=password | jq -r .access_token)
+       -d client_id=admin-cli -d username=admin -d "password=${KEYCLOAK_ADMIN_PASSWORD:-admin}" -d grant_type=password | jq -r .access_token)
      for g in $(curl -s "http://localhost:8080/admin/realms/kong/groups" -H "Authorization: Bearer $ADMIN" | jq -r '.[] | "\(.id):\(.name)"'); do
        curl -s "http://localhost:8080/admin/realms/kong/groups/${g%%:*}/members" -H "Authorization: Bearer $ADMIN" \
          | jq -r --arg g "${g#*:}" '.[] | [.username, $g] | @tsv'
      done
      ```
+
+**Add Duo to the login (optional but recommended).** With the `DUO_*` values
+in `.env`, `./keycloak/setup.sh` also makes every browser login password +
+Duo, and `./konnect/create-mcp-acl.sh` (Step 3) makes Kong require the proof.
+The Keycloak image then needs the Duo step: `docker compose build keycloak`.
+Everything is in [docs/duo.md](duo.md).
 
 To give someone access, create them in the **kong** realm and add them to
 `netops-admin` or `netops-viewer`. To take it away, remove them from the
@@ -199,7 +223,7 @@ like.
 > **🖥️ See it in Konnect:** https://cloud.konghq.com → **AI Gateway** → **ai_gateway_1** → **MCP servers** → **pyATS Tools**
 >
 > The `pyats-tools` MCP server: a passthrough listener on `/pyats-tools`
-> forwarding to `http://pyats-mcp:8000/mcp`, with audit and payload logging
+> forwarding to `http://pyats-mcp:8080/mcp`, with audit and payload logging
 > on.
 >
 > **Manually:** add an MCP server of type passthrough listener with that
@@ -251,16 +275,47 @@ like.
 ![Kong MCP Tools](images/konnect-mcp-tools.png)
 ![Kong MCP Tools 2](images/konnect-mcp-tools-2.png)
 
-Then check all the cases at once:
+Then check all the cases at once. This script gets its tokens with the
+password grant, so create the test client for the run and remove it after:
 
 ```bash
+ENABLE_TEST_CLIENT=true ./keycloak/setup.sh
 ./keycloak/test-mcp-acl.sh
+./keycloak/setup.sh            # removes mcp-client again
+./keycloak/test-hardening.sh   # proves no way around the login is left open
 ```
 
 Expected: no token → 401 with a `WWW-Authenticate` header whose
 Protected Resource Metadata names `http://localhost:8080/realms/kong`; the
-viewer sees 5 tools and gets 403 on `pyats_configure_device`; the admin sees
-all 9.
+viewer sees 17 tools and gets 403 on `pyats_configure_device`; the admin sees
+all 34. (`./konnect/create-mcp-acl.sh` also points the MCP server at
+`cisco-guard`, which forwards to pyATS: [docs/guard.md](guard.md).)
+
+## Step 3b: Add the Cisco checks (Duo push, AI Defense)
+
+`cisco-guard` sits between Kong and pyATS and is already in the path after
+Step 3. It adds two Cisco checks, each switched on by its own `.env` values,
+and secret redaction, which is on by default. None is required for the PoC to work.
+
+| Check | What it does | `.env` | Docs |
+|---|---|---|---|
+| **Duo push** | The logged-in user approves each call to one of the 12 dangerous tools on their phone. Deny, no answer or Duo down: the call does not run | `DUO_AUTH_IKEY`, `DUO_AUTH_SKEY`, `DUO_AUTH_API_HOST` (Duo **Auth API** app). `GUARD_DUO_MODE=mock` for a demo without a phone | [guard.md](guard.md#duo-approval) |
+| **Secret redaction** | Replaces passwords, keys and SNMP communities in every tool result (for example `show running-config`) with `<redacted>` before the model sees them. Pattern matching: unknown formats are not removed | on by default; `GUARD_REDACT=false` turns it off | [guard.md](guard.md#secret-redaction) |
+| **AI Defense** | Inspects tool arguments and results for attacks such as prompt injection | `AI_DEFENSE_API_KEY`, `AI_DEFENSE_REGION`, `AI_DEFENSE_MODE` (`monitor` by default, `block` to stop) | [ai-defense.md](ai-defense.md) |
+
+```bash
+docker compose build cisco-guard
+docker compose up -d --force-recreate cisco-guard
+./guard/tests/run-unit-tests.sh      # no phone, no tenant needed
+./guard/tests/test-approval.sh       # mock Duo
+./guard/tests/test-redaction.sh      # secrets removed from results, no device needed
+./guard/tests/test-ai-defense.sh     # mock AI Defense
+./ai-defense/scan-tools.sh           # scan the tool definitions (needs a key)
+```
+
+Remember the difference: **Duo MFA happens at login** (Step 2), and **a push
+is required only on the listed tools**. It is not MFA on every request.
+Read-only tools never ask.
 
 ## Step 4a: Use it from the CLI
 
@@ -268,14 +323,16 @@ Every request needs `Authorization: Bearer <access token>`. MCP over HTTP is
 a session: `initialize`, then `notifications/initialized`, then any number of
 requests carrying the `Mcp-Session-Id` header the server returned.
 
-1. Get a token for a user:
+1. Get a token for a user. This uses the password grant on `mcp-client`,
+   a shortcut for scripts that only exists after
+   `ENABLE_TEST_CLIENT=true ./keycloak/setup.sh`:
    ```bash
    TOKEN=$(curl -s http://localhost:8080/realms/kong/protocol/openid-connect/token \
      -d client_id=mcp-client -d grant_type=password \
-     -d username=netops-viewer-user -d password=kong | jq -r .access_token)
+     -d username=netops-viewer-user --data-urlencode "password=$DEMO_USER_PASSWORD" | jq -r .access_token)
    ```
-   This uses the password grant on `mcp-client`, the shortcut for scripts.
-   Claude Code gets the same kind of token through the browser login (4b).
+   Claude Code gets the same kind of token through the browser login (4b),
+   which is the only way once the test client is removed.
 2. Open an MCP session through Kong:
    ```bash
    MCP=http://localhost:8010/pyats-tools
@@ -307,7 +364,7 @@ requests carrying the `Mcp-Session-Id` header the server returned.
    ```
 
 The same commands work in bash and zsh. Repeat with
-`username=netops-admin-user` to see all 9 tools.
+`username=netops-admin-user` to see all 34 tools.
 
 ## Step 4b: Use it from Claude Code
 
@@ -316,8 +373,8 @@ in the terminal. Any user of the **kong** realm can sign in:
 
 | Username | Password | Keycloak group | Tools in Claude Code |
 |---|---|---|---|
-| `netops-viewer-user` | `kong` | `netops-viewer` | 5 read-only tools |
-| `netops-admin-user` | `kong` | `netops-admin` | all 9, including config changes |
+| `netops-viewer-user` | `DEMO_USER_PASSWORD` (default `kong`) | `netops-viewer` | 17 read-only tools |
+| `netops-admin-user` | `DEMO_USER_PASSWORD` (default `kong`) | `netops-admin` | all 34, including config changes |
 
 1. Start `claude` in this directory (CLI or VS Code extension) and run
    `/mcp`. The `pyats` server shows as **needs authentication**: Kong
@@ -329,7 +386,7 @@ in the terminal. Any user of the **kong** realm can sign in:
    (From a shell, `claude mcp login pyats` does the same.)
 3. Keycloak sends the browser back to `http://localhost:33418/callback`,
    the page says you can close it, and `/mcp` shows `pyats` as connected,
-   with 5 tools for the viewer or 9 for the admin. That tool list is Kong's
+   with 17 tools for the viewer or 34 for the admin. That tool list is Kong's
    answer to "what may this user do": the tools the user's groups don't
    allow are not in it.
 4. Ask something like *"List all interfaces of R1"*. As the viewer, a
@@ -383,7 +440,7 @@ user. In production, Keycloak would hand the login to the corporate SSO that
 Claude also uses, so this match would come from the company directory
 instead of from you.
 
-- **Admin console:** http://localhost:8080 → `admin` / `admin` → realm
+- **Admin console:** http://localhost:8080 → `admin` / `KEYCLOAK_ADMIN_PASSWORD` → realm
   **kong** → **Users** → **Add user**. Use your email as both **Username**
   and **Email**, turn on **Email verified**, then **Create**. On
   **Credentials**, set a password with **Temporary** on, so Keycloak makes
@@ -393,12 +450,12 @@ instead of from you.
   ```bash
   ME=you@cisco.com GROUP=netops-viewer KC=http://localhost:8080
   ADMIN=$(curl -s $KC/realms/master/protocol/openid-connect/token \
-    -d client_id=admin-cli -d username=admin -d password=admin -d grant_type=password | jq -r .access_token)
+    -d client_id=admin-cli -d username=admin -d "password=${KEYCLOAK_ADMIN_PASSWORD:-admin}" -d grant_type=password | jq -r .access_token)
   H=(-H "Authorization: Bearer $ADMIN" -H "Content-Type: application/json")
 
   curl -s -X POST $KC/admin/realms/kong/users "${H[@]}" -d '{
     "username": "'"$ME"'", "email": "'"$ME"'", "emailVerified": true, "enabled": true,
-    "credentials": [{"type": "password", "value": "kong", "temporary": true}]}'
+    "credentials": [{"type": "password", "value": "'"${DEMO_USER_PASSWORD:-kong}"'", "temporary": true}]}'
   USER_ID=$(curl -s "$KC/admin/realms/kong/users?username=$ME&exact=true" "${H[@]}" | jq -r '.[0].id')
   GROUP_ID=$(curl -s "$KC/admin/realms/kong/groups?search=$GROUP&exact=true" "${H[@]}" \
     | jq -r --arg g "$GROUP" '.[] | select(.name == $g) | .id')
@@ -410,7 +467,7 @@ nobody's email ends up in the repository. They live in Keycloak's database
 and survive `docker compose down`, but not `down -v`.
 
 Then in Claude Code: `/mcp` → `pyats` → **Authenticate** (or
-`claude mcp login pyats`), and sign in with your email and `kong`. Keycloak
+`claude mcp login pyats`), and sign in with your email and the password you set. Keycloak
 asks for a new password and possibly your first and last name. The Splunk
 dashboard then shows your email as the `user` of every tool call.
 
@@ -433,7 +490,7 @@ configuration.
    You're still logged in to Keycloak in the browser, so the login page
    doesn't even show: Keycloak sends you straight back with a token that
    carries the new group.
-3. `/mcp` now shows `pyats` with 9 tools for `netops-admin` or 5 for
+3. `/mcp` now shows `pyats` with 34 tools for `netops-admin` or 17 for
    `netops-viewer`.
 
 This differs from step 5 above: there you sign in as a *different user*, so
@@ -449,7 +506,7 @@ that user may do changes.
 3. In the Keycloak admin console, move yourself to `netops-admin`
    ([Change what a user may do](#change-what-a-user-may-do)). Point out
    that this is the only change: no gateway config, no Claude Code config.
-4. Clear authentication and authenticate again in `/mcp`: 9 tools.
+4. Clear authentication and authenticate again in `/mcp`: 34 tools.
 5. Repeat the configuration request: this time it works, and **it really
    creates `Loopback99` on R1**.
 6. With [observability](#step-5-optional-observe-mcp-tool-use-in-splunk-cloud)
@@ -555,21 +612,32 @@ Splunk stay in the `kong_mcp` index until its retention period ends.
 |---|---|
 | 8010 / 8453 | AI Gateway proxy (http / https) |
 | 8110 | AI Gateway status |
-| 8080 | Keycloak (admin / admin), and the login page Claude Code opens |
+| 8080 | Keycloak (loopback only), its admin console, and the login page Claude Code opens |
 | 33418 | Claude Code's OAuth callback (only while you sign in) |
 
-Vector (9880) is reachable only inside the Docker network.
+Vector (9880), `cisco-guard` and `pyats-mcp` are reachable only inside the Docker
+network: only Kong reaches the last two.
 
 ## Debugging pyats-mcp directly
 
-`pyats-mcp` isn't published on the host. Call it from a container on the
-same network:
+`pyats-mcp` isn't published on the host, so nothing reaches it except
+through Kong. Call it from a container on the same network:
 
 ```bash
 docker run --rm --network kong-workshop curlimages/curl -s -X POST \
-  http://pyats-mcp:8000/mcp \
+  http://pyats-mcp:8080/mcp \
+  -H "Authorization: Bearer ${PYATS_MCP_HTTP_TOKEN:-workshop-pyats-mcp-token}" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+```
+
+If you really need it on `localhost:8081`, add the debug override. This skips
+the Keycloak login, the tool rules and the Splunk logging, and only the
+shared bearer token protects it, so switch it off when you're done:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d pyats-mcp
+docker compose up -d --force-recreate pyats-mcp      # back to the safe setup
 ```
 
 ## Undo / tear down
@@ -594,4 +662,4 @@ strategy and the two AI Consumer Groups.
 
 ---
 
-[📖 Overview](../README.md) · **🚀 Run it yourself** · [📊 Observability](observability.md)
+[📖 Overview](../README.md) · **🚀 Run it yourself** · [🔐 Duo](duo.md) · [🧩 cisco-guard](guard.md) · [🛡️ AI Defense](ai-defense.md) · [📊 Observability](observability.md)

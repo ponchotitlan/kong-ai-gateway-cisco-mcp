@@ -1,0 +1,13 @@
+# DEBUGGING ONLY. Publishes pyats-mcp on this laptop's loopback so you can call
+# it without going through Kong: no Keycloak login, no tool ACLs, no logs in
+# Splunk. Only the shared bearer token (PYATS_MCP_HTTP_TOKEN) protects it.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d pyats-mcp
+#   curl http://localhost:8081/mcp ...
+#
+# Go back to the safe setup with:
+#   docker compose up -d --force-recreate pyats-mcp
+services:
+  pyats-mcp:
+    ports:
+      - "127.0.0.1:8081:8080"

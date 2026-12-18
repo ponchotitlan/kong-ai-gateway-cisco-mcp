@@ -7,20 +7,39 @@
 #   2. tools/list per user            -> only the tools that user may see
 #   3. raw tools/call of a config tool -> 403 for the viewer, allowed for admin
 # The tools/call sends an empty config, so even the admin call doesn't change
-# anything on the device. Tokens come from the password grant on mcp-client
-# so this runs unattended; Claude Code gets the same groups claim through
+# anything on the device. It is a gated tool: with the real Duo guard the admin
+# call is skipped (it would send a push) unless SEND_PUSH=true.
+# Tokens come from the password grant on mcp-client so this runs unattended; Claude Code gets the same groups claim through
 # the browser login on the claude-code client.
+#
+# The password grant is a way around the browser login, so mcp-client only
+# exists when the realm was set up with ENABLE_TEST_CLIENT=true:
+#   ENABLE_TEST_CLIENT=true ./keycloak/setup.sh
+#   ./keycloak/test-mcp-acl.sh
+#   ./keycloak/setup.sh        # removes mcp-client again
 #
 # Usage: ./keycloak/test-mcp-acl.sh
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -f "$ROOT_DIR/.env" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      DEMO_USER_PASSWORD=*) [ -n "${DEMO_USER_PASSWORD+x}" ] || export "$line" ;;
+    esac
+  done < "$ROOT_DIR/.env"
+fi
 KEYCLOAK_URL="${KEYCLOAK_URL:-http://localhost:8080}"
 MCP_URL="${MCP_URL:-http://localhost:8010/pyats-tools}"
+DEMO_USER_PASSWORD="${DEMO_USER_PASSWORD:-kong}"
 
 token() {
-  curl -s "$KEYCLOAK_URL/realms/kong/protocol/openid-connect/token" \
+  local t
+  t=$(curl -s "$KEYCLOAK_URL/realms/kong/protocol/openid-connect/token" \
     -d client_id=mcp-client -d grant_type=password \
-    -d username="$1" -d password=kong | jq -r .access_token
+    -d username="$1" --data-urlencode "password=$DEMO_USER_PASSWORD" | jq -r '.access_token // empty')
+  [ -n "$t" ] || { echo "No token for $1. Run: ENABLE_TEST_CLIENT=true ./keycloak/setup.sh (and check DEMO_USER_PASSWORD)" >&2; exit 1; }
+  echo "$t"
 }
 
 # mcp <token> <session-id> <json-rpc body> -> prints "HTTP_CODE<TAB>SESSION<TAB>BODY"
@@ -37,8 +56,13 @@ mcp() {
   code=$(head -1 "$hdrs" | awk '{print $2}')
   session=$(grep -i '^mcp-session-id:' "$hdrs" | awk '{print $2}' | tr -d '\r' || true)
   rm -f "$hdrs"
-  # Streamable HTTP answers as SSE; keep only the JSON payload.
-  printf '%s\t%s\t%s\n' "$code" "$session" "$(sed -n 's/^data: //p' <<<"$body" | tail -1)"
+  # Streamable HTTP answers as SSE ("data: {json}") or, in newer servers, as
+  # plain JSON. Keep only the JSON payload either way.
+  case "$body" in
+    "{"*|"["*) payload="$body" ;;
+    *) payload=$(sed -n 's/^data: //p' <<<"$body" | tail -1) ;;
+  esac
+  printf '%s\t%s\t%s\n' "$code" "$session" "$(tr -d '\n\r' <<<"$payload")"
 }
 
 open_session() {
@@ -73,6 +97,13 @@ for user in netops-viewer-user netops-admin-user; do
   echo "tools/list -> HTTP $(cut -f1 <<<"$out")"
   cut -f3- <<<"$out" | jq -r '.result.tools[].name' | sort | sed 's/^/  - /'
 
+  # pyats_configure_device needs a Duo push (cisco-guard). The viewer is refused
+  # by Kong before the guard sees it; for the admin it would send a REAL push.
+  if [ "$user" = netops-admin-user ] && [ "${SEND_PUSH:-false}" != true ] \
+     && [ "$(docker logs cisco-guard 2>&1 | grep '"event": "start"' | tail -1 | jq -r .duo_mode 2>/dev/null)" = duo ]; then
+    echo "tools/call pyats_configure_device -> skipped: the guard would send a real Duo push (SEND_PUSH=true to allow, or GUARD_DUO_MODE=mock)"
+    continue
+  fi
   out=$(mcp "$t" "$s" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pyats_configure_device","arguments":{"device_name":"R1","config_commands":""}}}')
   echo "tools/call pyats_configure_device -> HTTP $(cut -f1 <<<"$out")"
 done

@@ -1,0 +1,293 @@
+{
+  "title": "Cisco guard: Duo approvals and AI Defense",
+  "description": "Duo push decisions and Cisco AI Defense verdicts recorded by cisco-guard.",
+  "inputs": {
+    "input_time": {
+      "type": "input.timerange",
+      "title": "Time range",
+      "options": {
+        "token": "global_time",
+        "defaultValue": "-24h,now"
+      }
+    }
+  },
+  "defaults": {
+    "dataSources": {
+      "ds.search": {
+        "options": {
+          "queryParameters": {
+            "earliest": "$global_time.earliest$",
+            "latest": "$global_time.latest$"
+          },
+          "refresh": "30s",
+          "refreshType": "delay"
+        }
+      }
+    }
+  },
+  "dataSources": {
+    "ds_duo_total": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=duo_decision | stats count"
+      }
+    },
+    "ds_duo_denied": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=duo_decision result!=allow | stats count"
+      }
+    },
+    "ds_ai_blocked": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=ai_defense decision=blocked* | stats count"
+      }
+    },
+    "ds_ai_flagged": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=ai_defense decision=would_block | stats count"
+      }
+    },
+    "ds_duo_by_result": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=duo_decision | timechart count BY result"
+      }
+    },
+    "ds_ai_by_decision": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=ai_defense | timechart count BY decision"
+      }
+    },
+    "ds_ai_by_tool": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=ai_defense decision IN (blocked, would_block, blocked_error) | stats count BY tool, direction, decision | sort -count"
+      }
+    },
+    "ds_ai_by_rule": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event=ai_defense decision IN (blocked, would_block) | mvexpand rules | stats count BY rules | sort -count"
+      }
+    },
+    "ds_recent": {
+      "type": "ds.search",
+      "options": {
+        "query": "index=kong_mcp sourcetype=\"kong:guard\" event IN (duo_decision, ai_defense, mcp_response_withheld) | eval what=coalesce(result, decision, \"withheld\") | table _time event user tool direction mode what rules severity event_id txid | sort -_time | head 100"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_header": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Cisco guard\nDuo push decisions and AI Defense verdicts. `would_block` = flagged in monitor mode; `blocked` = stopped in block mode. Events: sourcetype `kong:guard`.",
+        "fontColor": "#FFFFFF"
+      }
+    },
+    "viz_duo_total": {
+      "type": "splunk.singlevalue",
+      "title": "Duo pushes",
+      "dataSources": {
+        "primary": "ds_duo_total"
+      },
+      "options": {
+        "majorFontSize": 56
+      }
+    },
+    "viz_duo_denied": {
+      "type": "splunk.singlevalue",
+      "title": "Not approved",
+      "dataSources": {
+        "primary": "ds_duo_denied"
+      },
+      "options": {
+        "majorFontSize": 56
+      }
+    },
+    "viz_ai_blocked": {
+      "type": "splunk.singlevalue",
+      "title": "Blocked by AI Defense",
+      "dataSources": {
+        "primary": "ds_ai_blocked"
+      },
+      "options": {
+        "majorFontSize": 56
+      }
+    },
+    "viz_ai_flagged": {
+      "type": "splunk.singlevalue",
+      "title": "Flagged (monitor)",
+      "dataSources": {
+        "primary": "ds_ai_flagged"
+      },
+      "options": {
+        "majorFontSize": 56
+      }
+    },
+    "viz_duo_by_result": {
+      "type": "splunk.column",
+      "title": "Duo decisions",
+      "dataSources": {
+        "primary": "ds_duo_by_result"
+      },
+      "options": {
+        "legendDisplay": "bottom",
+        "stackMode": "stacked"
+      }
+    },
+    "viz_ai_by_decision": {
+      "type": "splunk.column",
+      "title": "AI Defense verdicts",
+      "dataSources": {
+        "primary": "ds_ai_by_decision"
+      },
+      "options": {
+        "legendDisplay": "bottom",
+        "stackMode": "stacked"
+      }
+    },
+    "viz_ai_by_tool": {
+      "type": "splunk.table",
+      "title": "Flagged or blocked, by tool",
+      "dataSources": {
+        "primary": "ds_ai_by_tool"
+      }
+    },
+    "viz_ai_by_rule": {
+      "type": "splunk.bar",
+      "title": "By AI Defense rule",
+      "dataSources": {
+        "primary": "ds_ai_by_rule"
+      },
+      "options": {
+        "legendDisplay": "off"
+      }
+    },
+    "viz_recent": {
+      "type": "splunk.table",
+      "title": "Recent decisions",
+      "dataSources": {
+        "primary": "ds_recent"
+      }
+    }
+  },
+  "layout": {
+    "type": "absolute",
+    "options": {
+      "width": 1440,
+      "height": 1400,
+      "display": "auto-scale",
+      "backgroundColor": "#111215"
+    },
+    "globalInputs": [
+      "input_time"
+    ],
+    "structure": [
+      {
+        "item": "viz_header",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 10,
+          "w": 1400,
+          "h": 70
+        }
+      },
+      {
+        "item": "viz_duo_total",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 90,
+          "w": 340,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_duo_denied",
+        "type": "block",
+        "position": {
+          "x": 370,
+          "y": 90,
+          "w": 340,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_ai_blocked",
+        "type": "block",
+        "position": {
+          "x": 720,
+          "y": 90,
+          "w": 340,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_ai_flagged",
+        "type": "block",
+        "position": {
+          "x": 1070,
+          "y": 90,
+          "w": 350,
+          "h": 130
+        }
+      },
+      {
+        "item": "viz_duo_by_result",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 240,
+          "w": 695,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_ai_by_decision",
+        "type": "block",
+        "position": {
+          "x": 725,
+          "y": 240,
+          "w": 695,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_ai_by_tool",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 560,
+          "w": 695,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_ai_by_rule",
+        "type": "block",
+        "position": {
+          "x": 725,
+          "y": 560,
+          "w": 695,
+          "h": 300
+        }
+      },
+      {
+        "item": "viz_recent",
+        "type": "block",
+        "position": {
+          "x": 20,
+          "y": 880,
+          "w": 1400,
+          "h": 480
+        }
+      }
+    ]
+  }
+}

@@ -111,31 +111,37 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-echo "3. Dashboard '$DASHBOARD'"
-if need_token; then
+echo "3. Dashboards"
+deploy_dashboard() { # <view name> <label> <definition file>
+  local view=$1 label=$2 file=$3 json xml
+  echo "   '$label'"
   # A Dashboard Studio dashboard is stored as <dashboard version="2"> with the
   # JSON definition inside.
-  json=$(jq -c . "$ROOT_DIR/splunk/mcp-tools.json" | sed "s|index=kong_mcp |index=$SPLUNK_INDEX |g")
+  json=$(jq -c . "$ROOT_DIR/$file" | sed "s|index=kong_mcp |index=$SPLUNK_INDEX |g")
   xml="<dashboard version=\"2\" theme=\"dark\">
-  <label>MCP tool usage (Kong AI Gateway)</label>
+  <label>$label</label>
   <definition><![CDATA[$json]]></definition>
 </dashboard>"
-  call "$REST/data/ui/views/$DASHBOARD" "${auth[@]}"
+  call "$REST/data/ui/views/$view" "${auth[@]}"
   if [ "$code" = 200 ]; then
-    call -X POST "$REST/data/ui/views/$DASHBOARD" "${auth[@]}" --data-urlencode "eai:data=$xml"
+    call -X POST "$REST/data/ui/views/$view" "${auth[@]}" --data-urlencode "eai:data=$xml"
   elif [ "$code" = 404 ]; then
     call -X POST "$REST/data/ui/views" "${auth[@]}" \
-      --data-urlencode "name=$DASHBOARD" --data-urlencode "eai:data=$xml"
+      --data-urlencode "name=$view" --data-urlencode "eai:data=$xml"
   fi
   if [ "$code" = 200 ] || [ "$code" = 201 ]; then
-    call -X POST "$REST/data/ui/views/$DASHBOARD/acl" "${auth[@]}" \
+    call -X POST "$REST/data/ui/views/$view/acl" "${auth[@]}" \
       -d sharing=app -d owner=nobody -d perms.read='*'
-    echo "   https://$SPLUNK_STACK.splunkcloud.com/en-US/app/search/$DASHBOARD"
+    echo "   https://$SPLUNK_STACK.splunkcloud.com/en-US/app/search/$view"
   else
     echo "   REST API on port 8089 answered HTTP $code (000: closed; your IP isn't on the search-api allow list)" >&2
     echo "   -> Splunk Web: Search & Reporting > Dashboards > Create New Dashboard > Dashboard Studio, Absolute," >&2
-    echo "      then Source (</>) and paste splunk/mcp-tools.json ($MANUAL, B3)" >&2
+    echo "      then Source (</>) and paste $file ($MANUAL, B3)" >&2
   fi
+}
+if need_token; then
+  deploy_dashboard "$DASHBOARD" "MCP tool usage (Kong AI Gateway)" splunk/mcp-tools.json
+  deploy_dashboard "${DASHBOARD}_guard" "Cisco guard: Duo approvals and AI Defense" splunk/cisco-guard.json
 fi
 
 # ---------------------------------------------------------------------------

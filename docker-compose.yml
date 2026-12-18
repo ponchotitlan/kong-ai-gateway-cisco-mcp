@@ -3,7 +3,7 @@ name: kong-workshop
 # Kong AI Gateway in front of the pyATS MCP server, with Keycloak deciding
 # who the caller is and the AI Gateway deciding which MCP tools they may use.
 #
-#   MCP client --Bearer JWT--> kong-ai-dp :8010/pyats-tools --> pyats-mcp:8000/mcp
+#   MCP client --Bearer JWT--> kong-ai-dp :8010/pyats-tools --> cisco-guard:8080/mcp --> pyats-mcp:8080/mcp
 #                                   |
 #                                   +-- validates the token against keycloak (realm "kong")
 
@@ -33,11 +33,15 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------
-  # Keycloak - identity provider. Issues the tokens whose mcp_role claim
-  # selects the AI Consumer (netops-admin / netops-viewer) in Kong.
+  # Keycloak - identity provider. Users and groups live here; the login is
+  # password + Duo. Its tokens carry "groups" (selects the AI Consumer Group
+  # in Kong) and "amr" (proof that Duo ran, which Kong requires).
   # ---------------------------------------------------------------------
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.5
+    # Stock Keycloak plus the Duo Universal Prompt authenticator
+    # (keycloak/duo-authenticator). Build it with: docker compose build keycloak
+    build: ./keycloak/duo-authenticator
+    image: kong-workshop-keycloak:26.4.5-duo
     container_name: keycloak
     hostname: keycloak
     command: ["start"]
@@ -47,7 +51,8 @@ services:
       - postgres
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Only used the first time Keycloak starts on an empty database.
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_PROXY_HEADERS: xforwarded
       KC_HTTP_ENABLED: "true"
       # Pin the token issuer to the host-facing URL so tokens fetched from the
@@ -63,31 +68,115 @@ services:
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: keycloak
       KC_LOG_LEVEL: INFO
+      # Duo Web SDK application (Admin Panel > Applications > Web SDK). The
+      # authenticator refuses every login when these are missing.
+      DUO_CLIENT_ID: ${DUO_CLIENT_ID:-}
+      DUO_CLIENT_SECRET: ${DUO_CLIENT_SECRET:-}
+      DUO_API_HOST: ${DUO_API_HOST:-}
+      # Empty = Duo's own pinned CAs (the SDK default). Only behind a TLS-
+      # inspecting proxy that re-signs api-*.duosecurity.com, set
+      # DUO_CA_FILE=/etc/duo/ca.pem in .env to trust cisco-ca.pem instead.
+      DUO_CA_FILE: ${DUO_CA_FILE:-}
+    volumes:
+      - ./cisco-ca.pem:/etc/duo/ca.pem:ro
+    # Loopback only: the admin console shares this port.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
   # ---------------------------------------------------------------------
   # pyATS MCP server - upstream of the "pyats-tools" MCP server in the AI
   # Gateway (passthrough listener on /pyats-tools ->
-  # http://pyats-mcp:8000/mcp). Image built from ~/Documents/pyATS_MCP
-  # (`docker compose build` there). Deliberately not published on the host
-  # so clients can't bypass Kong's auth/ACLs - go through kong-ai-dp on :8010.
+  # http://pyats-mcp:8080/mcp). Built from the upstream project,
+  # https://github.com/automateyournetwork/pyATS_MCP (streamable HTTP only).
+  # Deliberately not published on the host so clients can't bypass Kong's
+  # auth/ACLs - go through kong-ai-dp on :8010.
   # ---------------------------------------------------------------------
   pyats-mcp:
+    # Upstream image + a telnet client (pyats/Dockerfile). On a fresh machine
+    # build both, in order, with ./pyats/build.sh (it builds pyats-mcp-base first).
+    build:
+      context: ./pyats
+      additional_contexts:
+        base: docker-image://pyats-mcp-base:latest
     image: pyats-mcp:latest
     container_name: pyats-mcp
     hostname: pyats-mcp
     networks:
       - workshop
     environment:
-      MCP_TRANSPORT: http
-      MCP_HOST: 0.0.0.0
-      MCP_PORT: "8000"
+      PYATS_MCP_HTTP_HOST: 0.0.0.0
+      PYATS_MCP_HTTP_PORT: "8080"
+      # Required by the server for any non-loopback bind.
+      PYATS_MCP_HTTP_TOKEN: ${PYATS_MCP_HTTP_TOKEN:-workshop-pyats-mcp-token}
       PYATS_TESTBED_PATH: /app/testbed.yaml
       PYATS_MCP_ARTIFACTS_DIR: /app/artifacts
+    env_file:
+      - path: ${PYATS_ENV_FILE:-../pyATS_MCP/.env}
+        required: false
     volumes:
       - ${PYATS_TESTBED_FILE:-../pyATS_MCP/testbed.yaml}:/app/testbed.yaml:ro
+    # No "ports": the only way in is kong-ai-dp. To poke it directly for
+    # debugging, add docker-compose.debug.yml (see docs/run-it-yourself.md).
+    restart: unless-stopped
+
+  # The upstream pyATS MCP image, built from
+  # https://github.com/automateyournetwork/pyATS_MCP (streamable HTTP only).
+  # Only built, never run (profile build-only): pyats-mcp above adds a telnet
+  # client on top of it. ./pyats/build.sh builds this and then pyats-mcp.
+  pyats-mcp-base:
+    profiles: [build-only]
+    build: https://github.com/automateyournetwork/pyATS_MCP.git#main
+    image: pyats-mcp-base:latest
+
+  # ---------------------------------------------------------------------
+  # cisco-guard - the upstream of the "pyats-tools" MCP server in the AI
+  # Gateway (http://cisco-guard:8080/mcp). Forwards to pyats-mcp with the shared
+  # bearer token pyATS requires (Kong doesn't send one) and logs one JSON line
+  # per request. Later phases add the Duo push and AI Defense checks here.
+  # No published port: only containers on this network (Kong) can reach it.
+  # ---------------------------------------------------------------------
+  cisco-guard:
+    build: ./guard
+    image: kong-workshop-cisco-guard:latest
+    container_name: cisco-guard
+    hostname: cisco-guard
+    networks:
+      - workshop
+    depends_on:
+      - pyats-mcp
+    environment:
+      UPSTREAM_URL: http://pyats-mcp:8080/mcp
+      PYATS_MCP_HTTP_TOKEN: ${PYATS_MCP_HTTP_TOKEN:-workshop-pyats-mcp-token}
+      # Duo Auth API application ("Kong MCP approvals"): the push on the tools
+      # listed in guard/policy.yaml. Without these, those tools are refused.
+      DUO_AUTH_IKEY: ${DUO_AUTH_IKEY:-}
+      DUO_AUTH_SKEY: ${DUO_AUTH_SKEY:-}
+      DUO_AUTH_API_HOST: ${DUO_AUTH_API_HOST:-${DUO_API_HOST:-}}
+      DUO_CA_FILE: ${DUO_CA_FILE:-}
+      # real | mock (mock = no phone: DUO_MOCK_RESULT allow|deny|timeout|down)
+      DUO_MODE: ${GUARD_DUO_MODE:-real}
+      # Cisco AI Defense inspection of tool calls and results (off without a key).
+      # Note: arguments and tool output are sent to Cisco's cloud when it is on.
+      # Replace passwords, keys and communities in tool results with <redacted>.
+      GUARD_REDACT: ${GUARD_REDACT:-true}
+      AI_DEFENSE_API_KEY: ${AI_DEFENSE_API_KEY:-}
+      AI_DEFENSE_REGION: ${AI_DEFENSE_REGION:-us}
+      AI_DEFENSE_URL: ${AI_DEFENSE_URL:-}
+      AI_DEFENSE_API: ${AI_DEFENSE_API:-chat}
+      AI_DEFENSE_BLOCK_UNSAFE: ${AI_DEFENSE_BLOCK_UNSAFE:-false}
+      AI_DEFENSE_MODE: ${AI_DEFENSE_MODE:-}
+      AI_DEFENSE_MODE_REQUEST: ${AI_DEFENSE_MODE_REQUEST:-}
+      AI_DEFENSE_MODE_RESPONSE: ${AI_DEFENSE_MODE_RESPONSE:-}
+      AI_DEFENSE_FAIL_CLOSED: ${AI_DEFENSE_FAIL_CLOSED:-true}
+    volumes:
+      - ./guard/policy.yaml:/srv/policy.yaml:ro
+      - ./cisco-ca.pem:/etc/duo/ca.pem:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   # ---------------------------------------------------------------------
@@ -156,4 +245,8 @@ services:
     command: ["--config", "/etc/vector/vector.yaml"]
     volumes:
       - ./observability/vector.yaml:/etc/vector/vector.yaml:ro
+      # Read-only access to the Docker API, to collect cisco-guard's stdout.
+      # This socket is root-equivalent on the host: remove it (and the guard
+      # source in vector.yaml) if you only want Kong's events.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     restart: unless-stopped

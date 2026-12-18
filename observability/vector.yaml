@@ -17,7 +17,23 @@ sources:
     decoding:
       codec: json
 
+  # cisco-guard writes one JSON line per request, Duo decision and AI Defense
+  # verdict to stdout (needs the Docker socket, see docker-compose.yml).
+  guard_logs:
+    type: docker_logs
+    include_containers: [cisco-guard]
+
 transforms:
+  guard_events:
+    type: remap
+    inputs: [guard_logs]
+    source: |
+      e, err = parse_json(string!(.message))
+      if err != null || !is_object(e) { abort }
+      e = object!(e)
+      e.timestamp = parse_timestamp(string(e.ts) ?? "", "%Y-%m-%dT%H:%M:%SZ") ?? now()
+      . = e
+
   mcp_events:
     type: remap
     inputs: [kong]
@@ -108,6 +124,24 @@ sinks:
       codec: json
       except_fields: [timestamp]
     # Splunk Cloud HEC tokens don't use indexer acknowledgement by default.
+    acknowledgements:
+      indexer_acknowledgements_enabled: false
+    tls:
+      verify_certificate: ${SPLUNK_HEC_VERIFY_TLS:-true}
+
+  # Duo decisions and AI Defense verdicts from cisco-guard (dashboard
+  # splunk/cisco-guard.json). Request logs carry no arguments or results.
+  splunk_guard:
+    type: splunk_hec_logs
+    inputs: [guard_events]
+    endpoint: "${SPLUNK_HEC_ENDPOINT}"
+    default_token: "${SPLUNK_HEC_TOKEN}"
+    index: "${SPLUNK_INDEX:-kong_mcp}"
+    sourcetype: "kong:guard"
+    source: "cisco-guard"
+    encoding:
+      codec: json
+      except_fields: [timestamp]
     acknowledgements:
       indexer_acknowledgements_enabled: false
     tls:
